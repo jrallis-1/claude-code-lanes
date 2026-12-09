@@ -43,7 +43,7 @@ scripts/new-lane.sh audit
 # open one Claude Code session per worktree; the Architect works in the main checkout
 ```
 
-In branch protection for the integration branch, require the **`audit-gate` status** (not the workflow job, which always succeeds after reporting) and the **count-gate** and **lane-scope / scope** jobs. Set `tests/BASELINE` to your current executed-test count first: it ships as `0`, so the count gate fails until you do. Start with two code lanes plus Audit, and add lanes only when one is clearly overloaded.
+In branch protection for the integration branch, require the **`audit-gate` status** (not the workflow job, which always succeeds after reporting) the **`lane-scope` status** (same pattern), and the **count-gate** job. Set `tests/BASELINE` to your current executed-test count first: it ships as `0`, so the count gate fails until you do. Start with two code lanes plus Audit, and add lanes only when one is clearly overloaded.
 
 ## Design choices
 
@@ -56,7 +56,7 @@ In branch protection for the integration branch, require the **`audit-gate` stat
 ## Tests
 
 ```bash
-npm test     # 47 tests: lane-guard rules (incl. the push forms that must and must not be blocked), the real hooks
+npm test     # 51 tests: lane-guard rules (incl. the push forms that must and must not be blocked), the real hooks
              # run end to end (stdin JSON → exit code, failing closed), the Stop hook, audit-gate decisions,
              # count-gate parsing and shard summing, lane-scope, the site renderer
 ```

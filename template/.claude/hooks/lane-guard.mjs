@@ -69,27 +69,47 @@ export function segments(command) {
   return out.filter((s) => s.length);
 }
 
-/** Drops leading wrappers: VAR=value, env, sudo, command, nice, time, nohup, exec. */
+/** Drops leading wrappers: VAR=value, env, sudo, command, nice, time, nohup, exec, eval, xargs. */
 export function unwrap(tokens) {
   let i = 0;
   while (i < tokens.length) {
     const t = tokens[i];
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) || ["env", "sudo", "command", "nice", "time", "nohup", "exec"].includes(t)) i++;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) || ["env", "sudo", "command", "nice", "time", "nohup", "exec", "eval", "xargs"].includes(t)) i++;
     else if ((t === "-u" || t === "-E") && i > 0) i += t === "-u" ? 2 : 1; // sudo -u user / -E
     else break;
   }
   return tokens.slice(i);
 }
 
-/** All command segments, including those inside `bash -c '...'` / `sh -c "..."`. */
+/** All command segments, including those inside `bash -c '...'`, `pwsh -c '...'` and `eval '...'`. */
 export function allSegments(command, depth = 0) {
   const out = [];
   for (const raw of segments(command)) {
     const seg = unwrap(raw);
-    if (depth < 3 && /^(?:ba|z|da)?sh$/.test(seg[0] ?? "") && seg[1] === "-c" && seg[2]) out.push(...allSegments(seg[2], depth + 1));
+    const shell = /^(?:(?:ba|z|da)?sh|pwsh|powershell)(?:\.exe)?$/i.test(seg[0] ?? "");
+    const flag = /^-(?:c|command)$/i.test(seg[1] ?? "");
+    if (depth < 3 && shell && flag && seg[2]) out.push(...allSegments(seg.slice(2).join(" "), depth + 1));
+    else if (depth < 3 && raw[0] === "eval" && seg.length) out.push(...allSegments(seg.join(" "), depth + 1));
     else out.push(seg);
   }
   return out;
+}
+
+/** Branch names a `git checkout -b X` / `git switch -c X` / `git branch X` segment would create. */
+export function createdBranches(tokens) {
+  if (tokens[0] !== "git") return [];
+  const sub = tokens.findIndex((t, i) => i > 0 && !t.startsWith("-"));
+  const cmd = tokens[sub];
+  const args = tokens.slice(sub + 1);
+  if (cmd === "checkout" || cmd === "switch") {
+    const i = args.findIndex((a) => /^-(?:b|B|c|C)$/.test(a));
+    return i >= 0 && args[i + 1] ? [args[i + 1]] : [];
+  }
+  if (cmd === "branch") {
+    const names = args.filter((a) => !a.startsWith("-"));
+    return args.some((a) => /^-(?:d|D|m|M|-delete|-move|-list)$/.test(a)) ? [] : names.slice(0, 1);
+  }
+  return [];
 }
 
 /** For a `git ... push ...` segment: { force, targets } (target branch names, after ":" if any). */
@@ -117,9 +137,14 @@ export function check(event, config, lane, root) {
     for (const seg of allSegments(String(input.command ?? ""))) {
       const push = parsePush(seg);
       if (push?.force) return "Blocked: force-pushes, deletes and mirror pushes are not allowed in any lane.";
-      if (push && !isArchitect) {
-        const hit = push.targets.find((t) => (config.protectedBranches ?? []).includes(t));
+      if (!isArchitect) {
+        const hit = push?.targets.find((t) => (config.protectedBranches ?? []).includes(t));
         if (hit) return `Blocked: only the Architect pushes to ${hit}. Open a PR from your lane branch.`;
+        // branches outside the <lane>/<topic> scheme skip the lane-scope check, so lanes may not create them
+        const names = [...(push?.targets ?? []), ...createdBranches(seg)];
+        const own = config.lanes[lane] ? `${lane}/` : null;
+        const odd = names.find((n) => n !== "HEAD" && !(own && n.startsWith(own)));
+        if (odd) return `Blocked: lane branches are named ${own ?? "<lane>/"}<topic>; "${odd}" is not.`;
       }
       if (seg[0] === "git" && seg.includes("--no-verify")) return "Blocked: --no-verify skips the checks every lane relies on.";
       if (!isArchitect) {

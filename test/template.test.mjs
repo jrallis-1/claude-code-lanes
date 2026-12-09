@@ -78,6 +78,9 @@ describe("lane-guard: git and gh commands", () => {
     "sudo git push --force origin x",
     "bash -c 'git push --force origin x'",
     "sh -c \"npm test; git push -f\"",
+    "eval 'git push -f'",
+    "echo origin | xargs git push -f",
+    "pwsh -c 'git push -f'",
   ];
   for (const cmd of blockedForAll) {
     it(`blocks for everyone: ${cmd}`, () => {
@@ -95,9 +98,19 @@ describe("lane-guard: git and gh commands", () => {
 
   it("allows ordinary lane pushes and commands that merely mention dangerous words", () => {
     assert.equal(guard(bash("git push -u origin backend/orders"), config, "backend", ROOT), null);
-    assert.equal(guard(bash("git push origin dev-feature"), config, "backend", ROOT), null);
+    assert.equal(guard(bash("git push origin backend/dev-feature"), config, "backend", ROOT), null);
     assert.equal(guard(bash('git commit -m "never git push --force here"'), config, "backend", ROOT), null);
     assert.equal(guard(bash("npm test"), config, "backend", ROOT), null);
+  });
+
+  it("keeps lanes on <lane>/<topic> branches (unscoped prefixes would skip lane-scope)", () => {
+    assert.match(guard(bash("git checkout -b architect/sneaky"), config, "backend", ROOT), /lane branches are named backend\//);
+    assert.match(guard(bash("git push origin HEAD:architect/x"), config, "backend", ROOT), /is not/);
+    assert.match(guard(bash("git switch -c fix/thing"), config, "backend", ROOT), /is not/);
+    assert.equal(guard(bash("git checkout -b backend/orders"), config, "backend", ROOT), null);
+    assert.equal(guard(bash("git push -u origin HEAD"), config, "backend", ROOT), null);
+    assert.equal(guard(bash("git checkout -b architect/decision"), config, "architect", ROOT), null);
+    assert.equal(guard(bash("git branch -D backend/old"), config, "backend", ROOT), null);
   });
 
   it("blocks --no-verify", () => {

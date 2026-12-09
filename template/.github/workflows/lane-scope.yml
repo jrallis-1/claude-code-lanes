@@ -1,7 +1,9 @@
-# Status check "lane-scope": a lane PR may only change files inside its lane's area.
-# pull_request_target + checking out the BASE branch: the script and this file come from the base,
-# so a PR cannot turn the check into `echo ok`. The PR head is fetched as data for `git diff` only;
-# none of its code runs. Require the "lane-scope / scope" job in branch protection.
+# Status "lane-scope" on the PR head: a lane PR may only change files inside its lane's area.
+#
+# pull_request_target + a BASE checkout: this file and the script come from the base branch, so a
+# PR cannot turn the check into `echo ok`. The PR head is fetched as data for `git diff` only; none
+# of its code runs. Under pull_request_target the run belongs to the base commit, so the result is
+# posted explicitly as a commit status on the PR head: require the "lane-scope" STATUS.
 name: lane-scope
 
 on:
@@ -10,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  statuses: write
 
 jobs:
   scope:
@@ -21,9 +24,17 @@ jobs:
           fetch-depth: 0
       - name: Changed files stay inside the lane
         env:
+          GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           git fetch -q origin "pull/$PR/head:pr-head"
-          git diff --name-only "${{ github.event.pull_request.base.sha }}...pr-head" \
-            | node scripts/lane-scope.mjs "$BRANCH"
+          if out=$(git diff --name-only "${{ github.event.pull_request.base.sha }}...pr-head" | node scripts/lane-scope.mjs "$BRANCH"); then
+            state=success
+          else
+            state=failure
+          fi
+          echo "$out"
+          desc=$(echo "$out" | head -n1 | cut -c1-140)
+          gh api "repos/${{ github.repository }}/statuses/$HEAD_SHA"             -f state="$state" -f context="lane-scope" -f description="$desc"
