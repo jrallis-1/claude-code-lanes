@@ -107,6 +107,8 @@ describe("lane-guard: git and gh commands", () => {
     assert.match(guard(bash("git checkout -b architect/sneaky"), config, "backend", ROOT), /lane branches are named backend\//);
     assert.match(guard(bash("git push origin HEAD:architect/x"), config, "backend", ROOT), /is not/);
     assert.match(guard(bash("git switch -c fix/thing"), config, "backend", ROOT), /is not/);
+    assert.match(guard(bash("git switch --create fix/y"), config, "backend", ROOT), /is not/);
+    assert.match(guard(bash("git worktree add -b fix/w ../w"), config, "backend", ROOT), /is not/);
     assert.equal(guard(bash("git checkout -b backend/orders"), config, "backend", ROOT), null);
     assert.equal(guard(bash("git push -u origin HEAD"), config, "backend", ROOT), null);
     assert.equal(guard(bash("git checkout -b architect/decision"), config, "architect", ROOT), null);

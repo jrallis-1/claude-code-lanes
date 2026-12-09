@@ -95,14 +95,18 @@ export function allSegments(command, depth = 0) {
   return out;
 }
 
-/** Branch names a `git checkout -b X` / `git switch -c X` / `git branch X` segment would create. */
+/** Branch names a `git checkout -b X` / `git switch -c|--create X` / `git branch X` / `git worktree add -b X` would create. */
 export function createdBranches(tokens) {
   if (tokens[0] !== "git") return [];
   const sub = tokens.findIndex((t, i) => i > 0 && !t.startsWith("-"));
   const cmd = tokens[sub];
   const args = tokens.slice(sub + 1);
   if (cmd === "checkout" || cmd === "switch") {
-    const i = args.findIndex((a) => /^-(?:b|B|c|C)$/.test(a));
+    const i = args.findIndex((a) => /^(?:-[bBcC]|--create|--force-create)$/.test(a));
+    return i >= 0 && args[i + 1] ? [args[i + 1]] : [];
+  }
+  if (cmd === "worktree" && args[0] === "add") {
+    const i = args.findIndex((a) => /^-[bB]$/.test(a));
     return i >= 0 && args[i + 1] ? [args[i + 1]] : [];
   }
   if (cmd === "branch") {

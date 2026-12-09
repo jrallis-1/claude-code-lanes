@@ -37,4 +37,5 @@ jobs:
           fi
           echo "$out"
           desc=$(echo "$out" | head -n1 | cut -c1-140)
-          gh api "repos/${{ github.repository }}/statuses/$HEAD_SHA"             -f state="$state" -f context="lane-scope" -f description="$desc"
+          gh api "repos/${{ github.repository }}/statuses/$HEAD_SHA" \
+            -f state="$state" -f context="lane-scope" -f description="$desc"
