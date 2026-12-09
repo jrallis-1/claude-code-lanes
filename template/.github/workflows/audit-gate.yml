@@ -1,10 +1,14 @@
-# Status "audit-gate" on the PR head: green only when the latest Audit verdict comment approves the
-# PR's CURRENT head commit. In branch protection, require the "audit-gate" STATUS (set below), not
-# this workflow's job, which always succeeds after reporting.
+# Status "audit-gate" on the PR head: green only when the latest Audit verdict comment from a
+# collaborator approves the PR's CURRENT head commit. In branch protection, require the
+# "audit-gate" STATUS (set below), not this workflow's job, which always succeeds after reporting.
+#
+# pull_request_target: the workflow file and the script come from the BASE branch, so a PR cannot
+# rewrite the gate. That is safe here because no code from the PR is checked out or run; the PR is
+# only read through the API.
 name: audit-gate
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
   issue_comment:
     types: [created, edited]
@@ -17,25 +21,25 @@ permissions:
 jobs:
   gate:
     # issue_comment fires for issues too; only run for PR comments that look like a verdict
-    if: github.event_name == 'pull_request' || (github.event.issue.pull_request && contains(github.event.comment.body, 'AUDIT:'))
+    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && contains(github.event.comment.body, 'AUDIT:'))
     runs-on: ubuntu-latest
     steps:
-      # Run the gate script from the BASE branch, never from the PR: a PR must not be able to
-      # change the code that decides whether it may merge.
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch }}
       - name: Decide
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
         run: |
           head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
-          # only repository members and collaborators can give a verdict
-          gh api --paginate "repos/${{ github.repository }}/issues/$PR/comments"             --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
-                   | {body, created_at, updated_at}]' | jq -s 'add // []' > comments.json
+          # only repository owners, members and collaborators can give a verdict
+          gh api --paginate "repos/${{ github.repository }}/issues/$PR/comments" \
+            --jq '[.[] | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")) | {body, created_at, updated_at}]' \
+            | jq -s 'add // []' > comments.json
           result=$(node .github/scripts/audit-gate.mjs "$head" < comments.json || true)
           state=$(echo "$result" | jq -r .state)
           desc=$(echo "$result" | jq -r .description)
-          gh api "repos/${{ github.repository }}/statuses/$head"             -f state="$state" -f context="audit-gate" -f description="$desc"
+          gh api "repos/${{ github.repository }}/statuses/$head" \
+            -f state="$state" -f context="audit-gate" -f description="$desc"
           echo "$state: $desc"

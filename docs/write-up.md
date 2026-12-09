@@ -27,7 +27,7 @@
 | **Booking** | voice and booking flows | yes |
 | **Prompt** | prompts, plus the frozen benchmark and its scoring | yes |
 | **Audit** | independent review | **never** |
-| **Server** | deploys, gates, read-only production checks | no |
+| **Server** | deploys, gates, read-only checks on the demo environment | no |
 | **QA** | browser testing with dedicated test accounts | no |
 
 Code lanes each work in their **own git worktree and branch**. Lanes talk through direct session-to-session messages, with the Architect as the hub; the only lane-to-lane traffic is Audit with the lane under review. The owner reads the Architect, not seven windows.

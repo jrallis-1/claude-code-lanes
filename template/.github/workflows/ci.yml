@@ -21,19 +21,6 @@ jobs:
       - uses: actions/checkout@v5
       - run: echo "lint + build here (your stack)"
 
-  lane-scope:
-    # the hook guards the edit tools; this catches shell writes outside the lane's area, where it can't be skipped
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - name: Changed files stay inside the lane
-        run: |
-          git diff --name-only "origin/${{ github.base_ref }}...HEAD" \
-            | node scripts/lane-scope.mjs "${{ github.head_ref }}"
-
   full:
     if: startsWith(github.head_ref, 'integ/') || github.event_name == 'push'
     runs-on: ubuntu-latest

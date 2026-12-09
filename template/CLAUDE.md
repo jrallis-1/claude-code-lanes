@@ -15,13 +15,13 @@
 | Server | deploys, gates, read-only production checks | no | Architect |
 | QA | browser QA with dedicated test accounts only | no | Architect |
 
-Ownership by path is in `.claude/lanes.json`; the hook blocks edits outside a lane's area.
+Ownership by path is in `.claude/lanes.json`. The hook blocks the edit tools outside a lane's area, and the lane-scope check on every lane PR catches anything written another way.
 **One area, one writer.** A follow-up goes to the lane that already has the context.
 
 ## How a change flows
 
 1. **Decision.** The Architect writes `docs/decisions/<date>-<topic>.md`: the problem, the decision, and acceptance pins (tests that must fail without the change). Anything structural gets a short design doc from the lane first.
-2. **Lane PR.** The lane works on `<lane>/<topic>` in its own worktree and runs every test class it touched. If it adds tests, it updates `tests/BASELINE` (the executed-test count), then opens a PR against `dev`.
+2. **Lane PR.** The lane works on a `<lane>/<topic>` branch (one scheme everywhere; the lane-scope check reads the prefix) in its own worktree and runs every test class it touched. If it adds tests, it updates `tests/BASELINE` (the executed-test count), then opens a PR against `dev`.
 3. **Audit.** Audit reads the PR and *revert-probes* it: it undoes the fix and checks that the pins fail. It replies with a comment whose first line is `AUDIT: APPROVE <sha>` or `AUDIT: CHANGES <sha>`, followed by numbered findings (M1, M2, Low, nit). Decisions only the Architect can make are marked `D1 (decision · Architect)`.
 4. **Integration batch.** The Architect runs `scripts/integ.sh <pr>...` to cherry-pick 1–5 approved lane PRs onto `integ/devMMDD`. The full sharded suite and the **count gate** run only here (lane-PR CI stays fast). Audit then does a final identity check (integ = approved heads).
 5. **Merge and promote.** The Architect merges with `gh pr merge --rebase --match-head-commit <sha>`; the merge to `dev` deploys to staging. Promotion to production happens only if the gates pass (tests, benchmark per class, any domain gates).

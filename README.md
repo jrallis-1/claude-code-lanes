@@ -24,9 +24,9 @@ It is the generic version of how [Cortex9](https://cortex9.ai), an AI assistant 
 | `.claude/hooks/handoff-check.mjs` | **Stop hook**: a lane with uncommitted work is sent back once, to commit, stamp AS-BUILT and report |
 | `.claude/skills/` | `integ-batch` (Architect), `audit-review` (Audit), `pause-resume` |
 | `.claude/agents/revert-probe.md` | A subagent that reverts a PR's fix in a scratch worktree and reports which tests still pass, i.e. test nothing |
-| `.github/workflows/audit-gate.yml` | Sets an `audit-gate` status: green only when the latest `AUDIT: APPROVE <sha>` comment from a collaborator matches the PR's **current** head. Edited verdicts don't count, and the script runs from the base branch, so a PR cannot change it |
-| `.github/workflows/ci.yml` | Fast checks and the **lane-scope** check on lane PRs; the full sharded suite and the count gate only on `integ/*` and the integration branch |
-| `scripts/lane-scope.mjs` | Fails a lane PR that changes files outside the lane's area, which catches shell writes the hook cannot see |
+| `.github/workflows/audit-gate.yml` | Sets an `audit-gate` status: green only when the latest `AUDIT: APPROVE <sha>` comment from a collaborator matches the PR's **current** head. Edited verdicts don't count. Workflow and script run from the base branch (`pull_request_target`, no PR code executed), so a PR cannot change the gate |
+| `.github/workflows/ci.yml` | Fast checks on lane PRs; the full sharded suite and the count gate only on `integ/*` and the integration branch |
+| `.github/workflows/lane-scope.yml` + `scripts/lane-scope.mjs` | Fails a lane PR (`<lane>/<topic>`) that changes files outside the lane's area, which catches shell writes the hook cannot see. Unknown branch prefixes fail too. Runs from the base branch (`pull_request_target`), so a PR cannot edit the check |
 | `scripts/count-gate.mjs` | Fails when the number of **executed** tests differs from `tests/BASELINE` (dotnet, vitest, jest, pytest, go, node) |
 | `scripts/integ.sh` | Checks each PR's Audit verdict, then cherry-picks them onto `integ/devMMDD` in a throwaway worktree (skipping commits already on the base; aborting cleanly on a conflict) and opens one PR |
 | `scripts/new-lane.sh` | Creates a lane: worktree, branch, role file, lane marker, all kept out of git |
@@ -38,12 +38,12 @@ It is the generic version of how [Cortex9](https://cortex9.ai), an AI assistant 
 cp -r template/. /path/to/your/repo/       # then edit .claude/lanes.json to match your folders
 cd /path/to/your/repo
 echo "CLAUDE.local.md" >> .gitignore && echo ".claude/lane.json" >> .gitignore
-scripts/new-lane.sh backend                 # ../<repo>-lanes/backend, branch lane/backend
+scripts/new-lane.sh backend                 # ../<repo>-lanes/backend; PR branches are backend/<topic>
 scripts/new-lane.sh audit
 # open one Claude Code session per worktree; the Architect works in the main checkout
 ```
 
-In branch protection for the integration branch, require the **`audit-gate` status** (not the workflow job, which always succeeds after reporting) and the **count-gate** and **lane-scope** jobs. Set `tests/BASELINE` to your current executed-test count first: it ships as `0`, so the count gate fails until you do. Start with two code lanes plus Audit, and add lanes only when one is clearly overloaded.
+In branch protection for the integration branch, require the **`audit-gate` status** (not the workflow job, which always succeeds after reporting) and the **count-gate** and **lane-scope / scope** jobs. Set `tests/BASELINE` to your current executed-test count first: it ships as `0`, so the count gate fails until you do. Start with two code lanes plus Audit, and add lanes only when one is clearly overloaded.
 
 ## Design choices
 
@@ -56,7 +56,7 @@ In branch protection for the integration branch, require the **`audit-gate` stat
 ## Tests
 
 ```bash
-npm test     # 41 tests: lane-guard rules (incl. the push forms that must and must not be blocked), the real hooks
+npm test     # 47 tests: lane-guard rules (incl. the push forms that must and must not be blocked), the real hooks
              # run end to end (stdin JSON → exit code, failing closed), the Stop hook, audit-gate decisions,
              # count-gate parsing and shard summing, lane-scope, the site renderer
 ```

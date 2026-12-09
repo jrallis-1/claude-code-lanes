@@ -73,6 +73,11 @@ describe("lane-guard: git and gh commands", () => {
     "git  push   --force-with-lease origin x",
     "git push origin --delete backend/x",
     "npm test && git push --force",
+    "GIT_TRACE=1 git push -f origin x",
+    "env git push -f origin x",
+    "sudo git push --force origin x",
+    "bash -c 'git push --force origin x'",
+    "sh -c \"npm test; git push -f\"",
   ];
   for (const cmd of blockedForAll) {
     it(`blocks for everyone: ${cmd}`, () => {
@@ -181,8 +186,13 @@ describe("lane-scope (CI check for lane PRs)", () => {
     assert.equal(r.lane, "backend");
     assert.deepEqual(r.bad, ["src/web/app.tsx", "CLAUDE.md"]);
   });
-  it("skips branches that are not lane branches", () => {
-    assert.equal(violations("integ/dev1209", ["CLAUDE.md"], config).lane, null);
+  it("skips declared non-lane prefixes (integ/, architect/)", () => {
+    assert.equal(violations("integ/dev1209", ["CLAUDE.md"], config).unscoped, true);
+    assert.equal(violations("architect/decision-0412", ["CLAUDE.md"], config).unscoped, true);
+  });
+  it("fails closed for any other prefix, so renaming a branch does not dodge the check", () => {
+    assert.equal(violations("fix/sneaky", ["src/web/x.ts"], config).unknown, "fix");
+    assert.equal(violations("lane/backend", ["src/web/x.ts"], config).unknown, "lane");
   });
 });
 

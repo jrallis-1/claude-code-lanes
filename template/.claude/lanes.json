@@ -11,5 +11,6 @@
   "architectOnly": ["CLAUDE.md", ".claude/**", ".github/**", "scripts/**", "docs/decisions/**"],
   "protectedBranches": ["dev", "main"],
   "architectCommands": ["gh pr merge", "scripts/integ.sh", "bash scripts/integ.sh"],
+  "unscopedBranchPrefixes": ["integ", "architect", "dependabot"],
   "scratchDirs": []
 }

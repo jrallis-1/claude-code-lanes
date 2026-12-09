@@ -69,6 +69,29 @@ export function segments(command) {
   return out.filter((s) => s.length);
 }
 
+/** Drops leading wrappers: VAR=value, env, sudo, command, nice, time, nohup, exec. */
+export function unwrap(tokens) {
+  let i = 0;
+  while (i < tokens.length) {
+    const t = tokens[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) || ["env", "sudo", "command", "nice", "time", "nohup", "exec"].includes(t)) i++;
+    else if ((t === "-u" || t === "-E") && i > 0) i += t === "-u" ? 2 : 1; // sudo -u user / -E
+    else break;
+  }
+  return tokens.slice(i);
+}
+
+/** All command segments, including those inside `bash -c '...'` / `sh -c "..."`. */
+export function allSegments(command, depth = 0) {
+  const out = [];
+  for (const raw of segments(command)) {
+    const seg = unwrap(raw);
+    if (depth < 3 && /^(?:ba|z|da)?sh$/.test(seg[0] ?? "") && seg[1] === "-c" && seg[2]) out.push(...allSegments(seg[2], depth + 1));
+    else out.push(seg);
+  }
+  return out;
+}
+
 /** For a `git ... push ...` segment: { force, targets } (target branch names, after ":" if any). */
 export function parsePush(tokens) {
   if (tokens[0] !== "git") return null;
@@ -91,7 +114,7 @@ export function check(event, config, lane, root) {
   const { tool_name: tool, tool_input: input = {} } = event;
 
   if (tool === "Bash" || tool === "PowerShell") {
-    for (const seg of segments(String(input.command ?? ""))) {
+    for (const seg of allSegments(String(input.command ?? ""))) {
       const push = parsePush(seg);
       if (push?.force) return "Blocked: force-pushes, deletes and mirror pushes are not allowed in any lane.";
       if (push && !isArchitect) {

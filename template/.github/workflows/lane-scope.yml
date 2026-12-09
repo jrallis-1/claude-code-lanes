@@ -1,0 +1,29 @@
+# Status check "lane-scope": a lane PR may only change files inside its lane's area.
+# pull_request_target + checking out the BASE branch: the script and this file come from the base,
+# so a PR cannot turn the check into `echo ok`. The PR head is fetched as data for `git diff` only;
+# none of its code runs. Require the "lane-scope / scope" job in branch protection.
+name: lane-scope
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+      - name: Changed files stay inside the lane
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git fetch -q origin "pull/$PR/head:pr-head"
+          git diff --name-only "${{ github.event.pull_request.base.sha }}...pr-head" \
+            | node scripts/lane-scope.mjs "$BRANCH"

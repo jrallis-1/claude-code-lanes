@@ -21,7 +21,8 @@ gate="$repo_root/.github/scripts/audit-gate.mjs"
 # 1. every member must be approved by Audit at its current head
 for pr in "$@"; do
   head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid)
-  verdict=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments" --jq '[.[] | {body, created_at, updated_at}]' \
+  verdict=$(gh api --paginate "repos/{owner}/{repo}/issues/$pr/comments" \
+    --jq '[.[] | select(.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")) | {body, created_at, updated_at}]' \
     | jq -s 'add // []' | node "$gate" "$head" || true)
   if [ "$(echo "$verdict" | jq -r .state)" != "success" ]; then
     echo "#$pr: $(echo "$verdict" | jq -r .description). Not batching." >&2
@@ -34,9 +35,12 @@ git fetch -q origin "$BASE"
 NAME="integ/${BASE}$(date +%m%d)"
 if git ls-remote --exit-code --heads origin "$NAME" >/dev/null 2>&1; then NAME="${NAME}-$(date +%H%M)"; fi
 work=$(mktemp -d)
+pushed=0
 cleanup() {
   git -C "$work" cherry-pick --abort >/dev/null 2>&1 || true
   git worktree remove --force "$work" >/dev/null 2>&1 || true
+  # an unpushed batch branch is useless; remove it so a re-run can reuse the name
+  [ "$pushed" = 1 ] || git branch -D "$NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 git worktree add -q -b "$NAME" "$work" "origin/$BASE"
@@ -49,12 +53,12 @@ for pr in "$@"; do
   echo "#$pr: $(echo "$picks" | wc -l | tr -d ' ') commit(s)"
   if ! git -C "$work" cherry-pick -x $picks; then
     echo "#$pr does not apply cleanly on $BASE: rebase it on $BASE in its lane, then re-run." >&2
-    git branch -D "$NAME" >/dev/null 2>&1 || true
     exit 1
   fi
 done
 
 git -C "$work" push -q -u origin "$NAME"
+pushed=1
 gh pr create --base "$BASE" --head "$NAME" \
   --title "$NAME: $(printf '#%s ' "$@")" \
   --body "Integration batch of $(printf '#%s ' "$@"). Each member was approved by Audit at its head; Audit runs a final identity check on this branch."

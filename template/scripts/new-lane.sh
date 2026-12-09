@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Create a lane: its own git worktree and branch, its role file, and its lane marker.
 #
-#   scripts/new-lane.sh backend            # -> ../<repo>-lanes/backend on branch lane/backend
+#   scripts/new-lane.sh backend            # -> ../<repo>-lanes/backend on branch backend/workspace
+#
+# Branches follow one scheme, <lane>/<topic>: the lane works on backend/<topic> branches for its PRs.
 #
 # Each lane gets:
 #   - a separate worktree, so parallel sessions never share a working tree;
@@ -20,7 +22,7 @@ node -e 'const c = require(process.argv[1]); process.exit(c.lanes[process.argv[2
 
 dir="$(dirname "$root")/$(basename "$root")-lanes/$lane"
 git -C "$root" fetch -q origin dev
-git -C "$root" worktree add -b "lane/$lane" "$dir" origin/dev
+git -C "$root" worktree add -b "$lane/workspace" "$dir" origin/dev
 
 cp "$role" "$dir/CLAUDE.local.md"
 mkdir -p "$dir/.claude"
@@ -32,4 +34,4 @@ exclude="$(git -C "$dir" rev-parse --git-common-dir)/info/exclude"
 mkdir -p "$(dirname "$exclude")"
 grep -qx "CLAUDE.local.md" "$exclude" 2>/dev/null || printf 'CLAUDE.local.md\n.claude/lane.json\n' >> "$exclude"
 
-echo "lane $lane ready at $dir (branch lane/$lane). Open a Claude Code session there."
+echo "lane $lane ready at $dir (branch $lane/workspace; PR branches: $lane/<topic>). Open a Claude Code session there."
