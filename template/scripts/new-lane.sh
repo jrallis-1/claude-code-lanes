@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Create a lane: its own git worktree and branch, its role file, and its lane marker.
+#
+#   scripts/new-lane.sh backend            # -> ../<repo>-lanes/backend on branch lane/backend
+#
+# Each lane gets:
+#   - a separate worktree, so parallel sessions never share a working tree;
+#   - CLAUDE.local.md from lanes/<lane>.md (its role; local to the worktree, never committed);
+#   - .claude/lane.json, which the lane-guard hook reads to know whose rules apply.
+# Per-lane test resources (a separate test database, ports) belong in a gitignored local config;
+# lanes running tests in parallel against one database is the next collision after files.
+set -euo pipefail
+
+lane="${1:?usage: $0 <lane>}"
+root=$(git rev-parse --show-toplevel)
+role="$root/lanes/$lane.md"
+[ -f "$role" ] || { echo "no role file at lanes/$lane.md" >&2; exit 2; }
+grep -q "\"$lane\"" "$root/.claude/lanes.json" || { echo "lane \"$lane\" is not in .claude/lanes.json" >&2; exit 2; }
+
+dir="$(dirname "$root")/$(basename "$root")-lanes/$lane"
+git -C "$root" fetch -q origin dev
+git -C "$root" worktree add -b "lane/$lane" "$dir" origin/dev
+
+cp "$role" "$dir/CLAUDE.local.md"
+mkdir -p "$dir/.claude"
+printf '{ "lane": "%s" }\n' "$lane" > "$dir/.claude/lane.json"
+
+# keep both files out of git in this worktree only
+exclude="$(git -C "$dir" rev-parse --git-path info/exclude)"
+grep -qx "CLAUDE.local.md" "$exclude" 2>/dev/null || printf 'CLAUDE.local.md\n.claude/lane.json\n' >> "$exclude"
+
+echo "lane $lane ready at $dir (branch lane/$lane). Open a Claude Code session there."

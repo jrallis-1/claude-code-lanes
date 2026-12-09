@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm test
+      - name: Shell scripts parse
+        run: bash -n template/scripts/integ.sh && bash -n template/scripts/new-lane.sh
+      - name: Site is up to date with the write-up
+        run: node site/build.mjs && git diff --exit-code site/index.html

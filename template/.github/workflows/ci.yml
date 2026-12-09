@@ -1,0 +1,50 @@
+# Two levels of CI:
+#  - lane PRs: fast checks only (lint, build, the tests the lane touched ran locally)
+#  - integ/* PRs and the integration branch: the full sharded suite + the test-count gate
+# Running the full suite once per batch instead of once per lane PR is what keeps CI minutes sane
+# with many agents pushing.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [dev]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: echo "lint + build here (your stack)"
+
+  full:
+    if: startsWith(github.head_ref, 'integ/') || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tests (shard ${{ matrix.shard }}/4)
+        run: |
+          echo "run your test shard here, e.g. npx vitest run --shard=${{ matrix.shard }}/4" | tee test-${{ matrix.shard }}.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-log-${{ matrix.shard }}
+          path: test-${{ matrix.shard }}.log
+
+  count-gate:
+    needs: full
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-log-*
+          merge-multiple: true
+      - name: Executed tests must equal tests/BASELINE
+        run: cat test-*.log > all.log && node scripts/count-gate.mjs all.log tests/BASELINE

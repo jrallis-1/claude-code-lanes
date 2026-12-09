@@ -1,0 +1,36 @@
+# Required status check "audit-gate": green only when the latest Audit verdict comment approves the PR's
+# current head commit. Make it required in branch protection for your integration branch.
+name: audit-gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  gate:
+    # issue_comment fires for issues too; only run for PR comments that look like a verdict
+    if: github.event_name == 'pull_request' || (github.event.issue.pull_request && contains(github.event.comment.body, 'AUDIT:'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
+          gh api --paginate "repos/${{ github.repository }}/issues/$PR/comments" \
+            --jq '[.[] | {body, created_at}]' | jq -s 'add' > comments.json
+          result=$(node .github/scripts/audit-gate.mjs "$head" < comments.json || true)
+          state=$(echo "$result" | jq -r .state)
+          desc=$(echo "$result" | jq -r .description)
+          gh api "repos/${{ github.repository }}/statuses/$head" \
+            -f state="$state" -f context="audit-gate" -f description="$desc"
+          echo "$state: $desc"

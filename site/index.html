@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Running Claude Code in lanes on a production AI product</title>
+<meta name="description" content="How a very small team ships a production AI SaaS with several Claude Code sessions in parallel: ownership, an independent audit lane, integration batches and a test-count gate.">
+<meta property="og:title" content="Running Claude Code in lanes on a production AI product">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%230f766e%22/%3E%3Cpath d=%22M3 4h10v2H3zm0 3h10v2H3zm0 3h10v2H3z%22 fill=%22white%22/%3E%3C/svg%3E">
+<style>
+  :root { --bg: #f6f8f8; --panel: #fff; --ink: #14212b; --muted: #5b6b76; --line: #dde5e8; --accent: #0f766e; --code: #0f1b22; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.65 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { background: var(--panel); border-bottom: 1px solid var(--line); }
+  .bar { max-width: 760px; margin: 0 auto; padding: 14px 22px; display: flex; justify-content: space-between; font-size: 14px; }
+  .bar a { color: var(--accent); text-decoration: none; margin-left: 16px; }
+  article { max-width: 760px; margin: 0 auto; padding: 28px 22px 80px; }
+  h1 { font-size: 34px; line-height: 1.2; letter-spacing: -0.02em; margin: 10px 0 6px; }
+  h2 { font-size: 23px; margin: 44px 0 8px; letter-spacing: -0.01em; }
+  h1 + p em { color: var(--muted); font-style: normal; font-size: 19px; }
+  a { color: var(--accent); }
+  code { font: 0.86em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #eaf0f1; padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code); color: #d7e3e8; padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 13.5px; line-height: 1.5; }
+  pre code { background: none; padding: 0; color: inherit; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 15px; display: block; overflow-x: auto; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; }
+  td:first-child { white-space: nowrap; }
+  li { margin: 6px 0; }
+  footer { max-width: 760px; margin: 0 auto; padding: 0 22px 60px; color: var(--muted); font-size: 14px; }
+  @media (max-width: 600px) { body { font-size: 16px; } h1 { font-size: 27px; } td:first-child { white-space: normal; } }
+</style>
+</head>
+<body>
+<header><div class="bar"><span>claude-code-lanes</span><span><a href="https://github.com/jrallis-1/claude-code-lanes">Template on GitHub</a><a href="https://cortex9.ai">Cortex9</a></span></div></header>
+<article>
+<h1>Running Claude Code in lanes on a production AI product</h1>
+<p><em>How a very small team ships a production AI SaaS with six to eight Claude Code sessions working in parallel, and the mechanisms that keep them from stepping on each other.</em></p>
+<p><strong>TL;DR.</strong> Each session is a <em>lane</em> with one job and one area of the code. An Architect lane plans and merges. An independent Audit lane proves every fix with a <em>revert-probe</em> before it can merge. Work lands in small integration batches that run the full test suite once, and the build fails if the number of executed tests changes unexpectedly. The rules that matter are enforced by hooks and CI, not by asking nicely. The template in this repository is the generic version.</p>
+<h2 id="the-product-and-the-numbers">The product and the numbers</h2>
+<p><a href="https://cortex9.ai">Cortex9</a> is an AI assistant platform for small businesses, with chat and voice agents that answer questions, take bookings and hand over to a human. It is .NET, PostgreSQL with pgvector, several LLM providers and telephony, run by a very small team. The lanes model below has been the way of working since October 2026.</p>
+<table><tbody><tr><td>Repository age</td><td>since 31 March 2026</td></tr><tr><td>Commits on the integration branch</td><td>≈ 3,350</td></tr><tr><td>Pull requests opened</td><td>≈ 1,200 (456 merged directly; most lane PRs are folded into an integration batch and closed)</td></tr><tr><td>Tests executed per CI run</td><td>14,151</td></tr><tr><td>Lanes running at the peak</td><td>8</td></tr><tr><td>Staging deploys</td><td>≈ 5 a day since late November (71 in about 15 days)</td></tr><tr><td>Busiest day</td><td>284 commits</td></tr><tr><td>Conversation benchmark</td><td>≈ 130 replayed scenarios, scored per class; target ≈ 95%, and no class may drop</td></tr></tbody></table>
+<h2 id="the-lanes">The lanes</h2>
+<table><thead><tr><th>Lane</th><th>Owns</th><th>Writes product code</th></tr></thead><tbody><tr><td><strong>Architect</strong></td><td>decisions, splitting work, integration batches, merges, promotions, reporting to the owner</td><td>no</td></tr><tr><td><strong>Backend / Frontend</strong></td><td>the API and domain; the admin app and the embeddable widget</td><td>yes</td></tr><tr><td><strong>Booking</strong></td><td>voice and booking flows</td><td>yes</td></tr><tr><td><strong>Prompt</strong></td><td>prompts, plus the frozen benchmark and its scoring</td><td>yes</td></tr><tr><td><strong>Audit</strong></td><td>independent review</td><td><strong>never</strong></td></tr><tr><td><strong>Server</strong></td><td>deploys, gates, read-only production checks</td><td>no</td></tr><tr><td><strong>QA</strong></td><td>browser testing with dedicated test accounts</td><td>no</td></tr></tbody></table>
+<p>Code lanes each work in their <strong>own git worktree and branch</strong>. Lanes talk through direct session-to-session messages, with the Architect as the hub; the only lane-to-lane traffic is Audit with the lane under review. The owner reads the Architect, not seven windows.</p>
+<h2 id="a-change-end-to-end">A change, end to end</h2>
+<pre><code> decision ──► lane PR ──► Audit ───────────────► integration batch
+ Architect    one lane,   revert-probe;          1–5 approved PRs,
+              worktree    verdict pinned to      cherry-picked
+                          a commit
+
+ ──► full CI + count gate ──► staging ──► gates ──────────────► production
+     once per batch                       benchmark per class,
+                                          domain gates</code></pre>
+<ol><li><strong>Decision.</strong> The Architect writes the decision and its <em>acceptance pins</em>: the tests that must fail without the change. Anything structural gets a short design doc first.</li><li><strong>Lane PR.</strong> The owning lane builds it on its own branch and runs every test class it touched. If it adds tests, it updates the expected test count (<code>BASELINE</code>) in the same PR.</li><li><strong>Audit.</strong> Audit does not just read the diff. It <strong>reverts the fix and runs the pins</strong>; a pin that still passes does not test the change. The verdict is a PR comment that starts with <code>AUDIT: APPROVE &lt;sha&gt;</code> or <code>AUDIT: CHANGES &lt;sha&gt;</code>, followed by numbered findings. Choices only the Architect can make are marked as decisions, not findings.</li><li><strong>Integration batch.</strong> The Architect cherry-picks one to five approved PRs onto an <code>integ/devMMDD</code> branch. The full sharded suite runs here and only here; lane-PR runs are cancelled to save CI minutes. Audit does a final identity check: every commit on the batch traces to an approved head.</li><li><strong>Merge and promote.</strong> A rebase merge pinned to the reviewed head commit deploys to staging. Promotion to production is pre-approved by the owner <em>only if no benchmark class drops</em>; otherwise the Architect reports first. Domain gates come before that: scripted robot phone calls for voice, and a check that every email, SMS and booking matches its conversation transcript.</li></ol>
+<h2 id="the-mechanisms-that-made-it-work">The mechanisms that made it work</h2>
+<p><strong>One area, one writer.</strong> Most multi-agent failures are not bad code; they are two sessions editing the same file, or creating migrations on top of each other. Ownership is by path, and a follow-up goes to the lane that already has the context. In the template, a <code>PreToolUse</code> hook blocks an edit outside the lane&#39;s area and says who owns the file.</p>
+<p><strong>An auditor that never writes code.</strong> Self-review by the same session that wrote the change catches typos, not wrong assumptions. A separate lane with a fixed method (revert-probe, look for the bug class, verdict pinned to a commit) catches tests that pass for the wrong reason, which is the failure mode AI-written code is most prone to.</p>
+<p><strong>Batches, not a stream.</strong> Merging every lane PR as it lands means a full CI run and a deploy for each. Batching 1–5 PRs gives one full run, one deploy and one identity check, and 2–5 deploys a day is a pace humans can follow.</p>
+<p><strong>Count the tests you ran.</strong> &quot;All green&quot; stopped meaning anything the day tests started disappearing silently: a filter that matched nothing, a class that dropped out of the build, a shard that ran zero tests. CI now fails when the <em>executed</em> count differs from the committed <code>BASELINE</code>, so a missing test is as loud as a failing one.</p>
+<p><strong>Write the pause down.</strong> Before any break, the Architect writes the in-flight PRs, each lane&#39;s queue, and <em>the first step on resume</em>. While the owner is away, a running digest lists only what needs them. Standing decisions live in a memory index, so nobody asks the owner the same question twice.</p>
+<h2 id="what-broke-and-what-changed-because-of-it">What broke, and what changed because of it</h2>
+<ul><li><strong>Patches on patches.</strong> Per-case guards for one hand-off problem kept multiplying until they were replaced by a single rule: <em>code&#39;s line is the reply, and the model adds only through typed fields</em>. The rule since then: fix the bug class in one place, and treat a second special case for the same symptom as a design smell.</li><li><strong>Regexes reading meaning.</strong> Word lists for understanding Greek caller intent were brittle and grew without end. Now the model passes structured fields, and code validates them and acts. <em>The model understands; code acts.</em></li><li><strong>Tests vanished silently.</strong> That is why the count gate exists.</li><li><strong>Tokens are a budget.</strong> Lane chatter, screenshots and full CI per PR all cost money. The fixes: fewer, batched messages; text instead of screenshots; full CI only on batches; and a cap on how much benchmark judging a release may spend.</li><li><strong>Live-call code is different.</strong> Changes to telephony hooks deploy only after Audit approves, at a moment with no calls in progress.</li><li><strong>A failing test is not a reason to weaken the rule.</strong> When a test fails only because the rule moved, the pin moves to where the rule now applies.</li></ul>
+<h2 id="what-it-costs-honestly">What it costs, honestly</h2>
+<ul><li><strong>The owner is still the bottleneck for decisions.</strong> The lanes remove typing, not judgement. The Architect&#39;s job is to turn every question into one decision the owner can answer in a line.</li><li><strong>Coordination is work.</strong> The hub lane spends a real share of its time routing, batching and checking. Without that, parallel lanes produce conflicts faster than features.</li><li><strong>Cherry-picked batches can conflict.</strong> Small PRs and clear ownership make that rare, but not impossible.</li><li><strong>Shared accounts blur authorship.</strong> All lanes use one GitHub account, which is why the audit gate keys on the verdict line and the commit, not the author.</li></ul>
+<h2 id="try-it">Try it</h2>
+<p>The <a href="https://github.com/jrallis-1/claude-code-lanes/tree/main/template"><code>template/</code></a> folder is the generic version. It contains:</p>
+<ul><li>a <code>CLAUDE.md</code> with the rules;</li><li>one role file per lane;</li><li><strong>hooks</strong> that enforce ownership and the end-of-turn handoff;</li><li>an <strong>audit-gate</strong> GitHub Action;</li><li>the <strong>count gate</strong>;</li><li>an integration-batch script;</li><li>skills for the Architect and Audit, plus a revert-probe subagent.</li></ul>
+<p>Start with two lanes and Audit, and add lanes only when one is clearly overloaded.</p>
+</article>
+<footer>Written from the working notes of the Cortex9 lanes. Numbers are approximate, as of December 2026. Companion projects: <a href="https://trials.pandorapc.gr">clinical-trials-mcp</a> · <a href="https://rag.pandorapc.gr">hybrid-rag-evals</a> · <a href="https://medinfo.pandorapc.gr">medinfo-agent</a>.</footer>
+</body>
+</html>

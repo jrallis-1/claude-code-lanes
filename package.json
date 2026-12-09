@@ -1,0 +1,12 @@
+{
+  "name": "claude-code-lanes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A template for running several Claude Code sessions ('lanes') on one production codebase: ownership, an independent audit gate, integration batches and a test-count gate.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "engines": { "node": ">=22" }
+}
