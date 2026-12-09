@@ -1,5 +1,6 @@
-# Required status check "audit-gate": green only when the latest Audit verdict comment approves the PR's
-# current head commit. Make it required in branch protection for your integration branch.
+# Status "audit-gate" on the PR head: green only when the latest Audit verdict comment approves the
+# PR's CURRENT head commit. In branch protection, require the "audit-gate" STATUS (set below), not
+# this workflow's job, which always succeeds after reporting.
 name: audit-gate
 
 on:
@@ -19,18 +20,22 @@ jobs:
     if: github.event_name == 'pull_request' || (github.event.issue.pull_request && contains(github.event.comment.body, 'AUDIT:'))
     runs-on: ubuntu-latest
     steps:
+      # Run the gate script from the BASE branch, never from the PR: a PR must not be able to
+      # change the code that decides whether it may merge.
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }}
       - name: Decide
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number || github.event.issue.number }}
         run: |
           head=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
-          gh api --paginate "repos/${{ github.repository }}/issues/$PR/comments" \
-            --jq '[.[] | {body, created_at}]' | jq -s 'add' > comments.json
+          # only repository members and collaborators can give a verdict
+          gh api --paginate "repos/${{ github.repository }}/issues/$PR/comments"             --jq '[.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")
+                   | {body, created_at, updated_at}]' | jq -s 'add // []' > comments.json
           result=$(node .github/scripts/audit-gate.mjs "$head" < comments.json || true)
           state=$(echo "$result" | jq -r .state)
           desc=$(echo "$result" | jq -r .description)
-          gh api "repos/${{ github.repository }}/statuses/$head" \
-            -f state="$state" -f context="audit-gate" -f description="$desc"
+          gh api "repos/${{ github.repository }}/statuses/$head"             -f state="$state" -f context="audit-gate" -f description="$desc"
           echo "$state: $desc"

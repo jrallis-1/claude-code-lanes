@@ -11,6 +11,8 @@
  * Rules:
  *  - only verdicts for the current head count: a new push needs a new review;
  *  - the latest verdict for that head wins (CHANGES after APPROVE blocks again);
+ *  - an edited verdict does not count (post a new one), so an old approval cannot be re-pointed;
+ *  - who may give a verdict is filtered by the workflow (repository collaborators only);
  *  - no verdict for the head = pending.
  *
  * Pure function + a tiny CLI wrapper for GitHub Actions (see audit-gate.yml).
@@ -20,12 +22,13 @@ const VERDICT = /^\s*AUDIT:\s*(APPROVE|CHANGES)\s+([0-9a-f]{7,40})\b/i;
 
 /**
  * @param {string} headSha full head sha of the PR
- * @param {{ body: string, created_at: string }[]} comments
+ * @param {{ body: string, created_at: string, updated_at?: string }[]} comments
  * @returns {{ state: "success" | "failure" | "pending", description: string }}
  */
 export function decide(headSha, comments) {
   const head = headSha.toLowerCase();
   const verdicts = comments
+    .filter((c) => !c.updated_at || c.updated_at === c.created_at)
     .map((c) => ({ m: c.body.match(VERDICT), at: c.created_at }))
     .filter((v) => v.m && head.startsWith(v.m[2].toLowerCase()))
     .sort((a, b) => a.at.localeCompare(b.at));

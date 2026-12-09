@@ -9,10 +9,11 @@
  */
 import { execFileSync } from "node:child_process";
 
+/** `porcelain` is `git status --porcelain -z` output: NUL-separated "XY path" entries. */
 export function decide(event, porcelain) {
   if (event.stop_hook_active) return null;
   const changed = porcelain
-    .split("\n")
+    .split(/\0|\n/)
     .map((l) => l.slice(3).trim())
     .filter(Boolean)
     .filter((p) => !p.startsWith(".claude/lane.json"));
@@ -29,7 +30,9 @@ if (process.argv[1]?.endsWith("handoff-check.mjs")) {
   process.stdin.on("end", () => {
     let porcelain = "";
     try {
-      porcelain = execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" });
+      // the hook's cwd follows the session's `cd`; always look at the project itself
+      const root = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
+      porcelain = execFileSync("git", ["-C", root, "status", "--porcelain", "-z"], { encoding: "utf8" });
     } catch {
       process.exit(0); // not a git repo: nothing to check
     }

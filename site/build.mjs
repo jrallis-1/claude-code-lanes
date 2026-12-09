@@ -84,9 +84,9 @@ const PAGE = (body) => `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Running Claude Code in lanes on a production AI product</title>
-<meta name="description" content="How a very small team ships a production AI SaaS with several Claude Code sessions in parallel: ownership, an independent audit lane, integration batches and a test-count gate.">
-<meta property="og:title" content="Running Claude Code in lanes on a production AI product">
+<title>Running Claude Code in lanes on a real AI product</title>
+<meta name="description" content="How a very small team builds an AI product with several Claude Code sessions in parallel: ownership, an independent audit lane, integration batches and a test-count gate.">
+<meta property="og:title" content="Running Claude Code in lanes on a real AI product">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%230f766e%22/%3E%3Cpath d=%22M3 4h10v2H3zm0 3h10v2H3zm0 3h10v2H3z%22 fill=%22white%22/%3E%3C/svg%3E">
 <style>
   :root { --bg: #f6f8f8; --panel: #fff; --ink: #14212b; --muted: #5b6b76; --line: #dde5e8; --accent: #0f766e; --code: #0f1b22; }

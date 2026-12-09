@@ -14,32 +14,36 @@
 import { readFileSync } from "node:fs";
 
 const PATTERNS = [
-  // dotnet: "Passed!  - Failed: 0, Passed: 812, Skipped: 0, Total: 812"
-  { name: "dotnet", re: /Total:\s*(\d+)/g, sum: true },
+  // dotnet: "Passed!  - Failed: 0, Passed: 812, Skipped: 0, Total: 812" (only on the result line, not coverage tables)
+  { name: "dotnet", re: /(?:Passed|Failed)!.*?Total:\s*(\d+)/g },
   // vitest: "Tests  46 passed | 1 skipped (47)"   jest: "Tests:       1 skipped, 46 passed, 47 total"
   { name: "vitest", re: /^\s*Tests\s+.*?\((\d+)\)\s*$/gm },
   { name: "jest", re: /^Tests:.*?(\d+) total/gm },
   // pytest: "== 28 passed, 1 skipped in 0.87s =="
-  { name: "pytest", re: /=+ (?:(\d+) passed)?.*? in [\d.]+s =+/gm, pytest: true },
-  // node --test: "# tests 12"
-  { name: "node", re: /^# tests (\d+)$/gm },
+  { name: "pytest", re: /^=+ .*\d+ (?:passed|failed|skipped|errors?).* in [\d.]+s.* =+$/gm, pytest: true },
+  // node --test: "# tests 12" (also "ℹ tests 12" in the spec reporter)
+  { name: "node", re: /^(?:#|ℹ) tests (\d+)$/gm },
   // go test -v: one "=== RUN" per test
   { name: "go", re: /^=== RUN\s+\S+$/gm, countMatches: true },
 ];
 
-/** Returns the number of executed tests found in a runner's output, or null if none recognised. */
+/**
+ * Number of executed tests in a runner's output (skipped tests count: they ran through the runner),
+ * or null if no summary is recognised. Sharded runs print one summary per shard: they are summed.
+ */
 export function executedCount(output) {
   for (const p of PATTERNS) {
     const matches = [...output.matchAll(p.re)];
     if (!matches.length) continue;
     if (p.countMatches) return matches.length;
     if (p.pytest) {
-      // count every outcome on the summary line: passed, failed, skipped, errors, xfailed, xpassed
-      const line = matches.at(-1)[0];
-      return [...line.matchAll(/(\d+) (?:passed|failed|skipped|errors?|xfailed|xpassed)/g)].reduce((s, m) => s + Number(m[1]), 0);
+      return matches.reduce(
+        (sum, m) =>
+          sum + [...m[0].matchAll(/(\d+) (?:passed|failed|skipped|errors?|xfailed|xpassed)/g)].reduce((s, x) => s + Number(x[1]), 0),
+        0,
+      );
     }
-    // sharded runners print one summary per shard: add them up
-    return p.sum ? matches.reduce((s, m) => s + Number(m[1]), 0) : Number(matches.at(-1)[1]);
+    return matches.reduce((s, m) => s + Number(m[1]), 0);
   }
   return null;
 }

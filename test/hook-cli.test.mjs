@@ -41,4 +41,15 @@ describe("hooks as Claude Code runs them", () => {
     const r = run(dir, "lane-guard.mjs", { tool_name: "Write", tool_input: { file_path: join(dir, "CLAUDE.md") }, cwd: dir });
     assert.equal(r.status, 0);
   });
+
+  it("lane-guard fails closed (exit 2) when it cannot read its input", () => {
+    const dir = project("backend");
+    const r = spawnSync(process.execPath, [join(dir, ".claude", "hooks", "lane-guard.mjs")], {
+      input: "not json",
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /blocking to be safe/);
+  });
 });

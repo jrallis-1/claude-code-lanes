@@ -15,7 +15,8 @@ lane="${1:?usage: $0 <lane>}"
 root=$(git rev-parse --show-toplevel)
 role="$root/lanes/$lane.md"
 [ -f "$role" ] || { echo "no role file at lanes/$lane.md" >&2; exit 2; }
-grep -q "\"$lane\"" "$root/.claude/lanes.json" || { echo "lane \"$lane\" is not in .claude/lanes.json" >&2; exit 2; }
+node -e 'const c = require(process.argv[1]); process.exit(c.lanes[process.argv[2]] ? 0 : 1)' "$root/.claude/lanes.json" "$lane" \
+  || { echo "lane \"$lane\" is not in .claude/lanes.json" >&2; exit 2; }
 
 dir="$(dirname "$root")/$(basename "$root")-lanes/$lane"
 git -C "$root" fetch -q origin dev
@@ -25,8 +26,10 @@ cp "$role" "$dir/CLAUDE.local.md"
 mkdir -p "$dir/.claude"
 printf '{ "lane": "%s" }\n' "$lane" > "$dir/.claude/lane.json"
 
-# keep both files out of git in this worktree only
-exclude="$(git -C "$dir" rev-parse --git-path info/exclude)"
+# keep both files out of git. info/exclude is shared by every worktree of the repo, which is fine:
+# every lane has the same two local files. (Adding them to .gitignore works too.)
+exclude="$(git -C "$dir" rev-parse --git-common-dir)/info/exclude"
+mkdir -p "$(dirname "$exclude")"
 grep -qx "CLAUDE.local.md" "$exclude" 2>/dev/null || printf 'CLAUDE.local.md\n.claude/lane.json\n' >> "$exclude"
 
 echo "lane $lane ready at $dir (branch lane/$lane). Open a Claude Code session there."

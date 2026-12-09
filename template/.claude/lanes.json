@@ -8,7 +8,8 @@
     "qa": { "owns": ["qa/**"] }
   },
   "shared": ["tests/BASELINE", "docs/briefs/**"],
-  "architectOnly": ["CLAUDE.md", ".claude/lanes.json", ".claude/settings.json", "docs/decisions/**"],
-  "forbiddenCommands": ["git push --force", "git push -f", "git reset --hard origin", "--no-verify"],
-  "architectCommands": ["gh pr merge", "scripts/integ.sh", "git push origin dev", "git push origin main"]
+  "architectOnly": ["CLAUDE.md", ".claude/**", ".github/**", "scripts/**", "docs/decisions/**"],
+  "protectedBranches": ["dev", "main"],
+  "architectCommands": ["gh pr merge", "scripts/integ.sh", "bash scripts/integ.sh"],
+  "scratchDirs": []
 }

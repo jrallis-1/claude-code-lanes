@@ -1,35 +1,89 @@
 #!/usr/bin/env node
 /**
- * PreToolUse hook: enforce lane ownership mechanically, instead of hoping every session remembers.
+ * PreToolUse hook: enforce lane ownership on the edit tools, and guard dangerous git/gh commands.
  *
- *   - a lane may edit only the paths it owns (two writers never touch the same files)
- *   - paths marked architectOnly (e.g. CLAUDE.md) only the Architect may change; `shared` paths any lane may
- *   - some commands are never run by any lane (force-push), or only by the Architect (merging)
+ *   - Edit/Write/NotebookEdit: a lane may edit only the paths it owns; architect-only paths are the
+ *     Architect's; `shared` paths any lane may edit; nothing in another worktree of the repo
+ *   - Bash/PowerShell: no force-pushes; pushes to protected branches and merges are the Architect's
  *
- * Which lane this session is comes from `.claude/lane.json` ({"lane": "backend"}), a gitignored file
- * written once per worktree by scripts/new-lane.sh. Ownership lives in the committed `.claude/lanes.json`.
- * Blocking = exit code 2 with the reason on stderr, which Claude Code shows to the model.
+ * What this does NOT do: stop a determined shell (`sed -i`, `cp`, redirects) from writing a file.
+ * Shell writes are caught after the fact by the lane-scope CI check (scripts/lane-scope.mjs), and
+ * branch protection on the integration branch is the real backstop. The hook is the fast, friendly
+ * layer: it explains the rule to the model at the moment it matters.
+ *
+ * Lane identity: `.claude/lane.json` ({"lane": "backend"}), written once per worktree by
+ * scripts/new-lane.sh. Rules: the committed `.claude/lanes.json`.
+ * Blocking = exit code 2 with the reason on stderr (shown to the model). Errors also block: a
+ * guard that fails open is not a guard.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
-/** "src/api/**" -> RegExp. Supports ** (any depth), * (one segment) and exact paths. */
+/** "src/api/**" -> RegExp. `**` any depth (incl. none), `*` one segment, `?` one character. */
 export function globToRegExp(glob) {
-  const re = glob
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*\*\/?/g, "\u0000")
-    .replace(/\*/g, "[^/]*")
-    .replace(/\u0000/g, ".*");
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*" && glob[i + 1] === "*") {
+      const slash = glob[i + 2] === "/";
+      re += slash ? "(?:.*/)?" : ".*";
+      i += slash ? 2 : 1;
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
   return new RegExp(`^${re}$`);
 }
 
 const matchesAny = (path, globs = []) => globs.some((g) => globToRegExp(g).test(path));
+const norm = (p) => p.replace(/\\/g, "/");
+const isInside = (child, parent) => {
+  const rel = norm(relative(parent, child));
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith("../"));
+};
+
+/** Minimal shell tokenizer: splits on whitespace and ; && || |, respecting quotes. */
+export function segments(command) {
+  const out = [[]];
+  let cur = "";
+  let quote = null;
+  const push = () => {
+    if (cur) out.at(-1).push(cur);
+    cur = "";
+  };
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (quote) {
+      if (c === quote) quote = null;
+      else cur += c;
+    } else if (c === "'" || c === '"') quote = c;
+    else if (/\s/.test(c)) push();
+    else if (c === ";" || c === "|" || c === "&") {
+      push();
+      if (out.at(-1).length) out.push([]);
+      if ((c === "&" || c === "|") && command[i + 1] === c) i++;
+    } else cur += c;
+  }
+  push();
+  return out.filter((s) => s.length);
+}
+
+/** For a `git ... push ...` segment: { force, targets } (target branch names, after ":" if any). */
+export function parsePush(tokens) {
+  if (tokens[0] !== "git") return null;
+  let i = 1;
+  while (i < tokens.length && tokens[i].startsWith("-")) i += tokens[i] === "-c" || tokens[i] === "-C" ? 2 : 1;
+  if (tokens[i] !== "push") return null;
+  const args = tokens.slice(i + 1);
+  const force = args.some((a) => /^(--force(-with-lease)?(=.*)?|-[a-zA-Z]*f[a-zA-Z]*|--mirror|--delete|-d)$/.test(a) || a.startsWith("+"));
+  const positional = args.filter((a) => !a.startsWith("-"));
+  const refspecs = positional.slice(1); // first positional is the remote
+  const targets = refspecs.map((r) => r.replace(/^\+/, "").split(":").pop().replace(/^refs\/heads\//, ""));
+  return { force, targets };
+}
 
 /**
- * @param {{ tool_name: string, tool_input: Record<string, any>, cwd?: string }} event
- * @param {{ lanes: Record<string, { owns?: string[] }>, shared?: string[], architectOnly?: string[], forbiddenCommands?: string[], architectCommands?: string[] }} config
- * @param {string} lane
- * @param {string} root project root
  * @returns {string | null} a reason to block, or null to allow
  */
 export function check(event, config, lane, root) {
@@ -37,23 +91,39 @@ export function check(event, config, lane, root) {
   const { tool_name: tool, tool_input: input = {} } = event;
 
   if (tool === "Bash" || tool === "PowerShell") {
-    const cmd = String(input.command ?? "");
-    for (const bad of config.forbiddenCommands ?? []) {
-      if (cmd.includes(bad)) return `Blocked: "${bad}" is not allowed in any lane.`;
-    }
-    if (!isArchitect) {
-      for (const only of config.architectCommands ?? []) {
-        if (cmd.includes(only)) return `Blocked: "${only}" is the Architect's job. Report to the Architect instead.`;
+    for (const seg of segments(String(input.command ?? ""))) {
+      const push = parsePush(seg);
+      if (push?.force) return "Blocked: force-pushes, deletes and mirror pushes are not allowed in any lane.";
+      if (push && !isArchitect) {
+        const hit = push.targets.find((t) => (config.protectedBranches ?? []).includes(t));
+        if (hit) return `Blocked: only the Architect pushes to ${hit}. Open a PR from your lane branch.`;
+      }
+      if (seg[0] === "git" && seg.includes("--no-verify")) return "Blocked: --no-verify skips the checks every lane relies on.";
+      if (!isArchitect) {
+        const line = seg.join(" ");
+        const only = (config.architectCommands ?? []).find((c) => line === c || line.startsWith(`${c} `));
+        if (only) return `Blocked: "${only}" is the Architect's job. Report to the Architect instead.`;
       }
     }
     return null;
   }
 
   const file = input.file_path ?? input.notebook_path;
-  if (!file || !["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(tool)) return null;
-  const rel = relative(root, resolve(event.cwd ?? root, file)).replace(/\\/g, "/");
-  if (rel.startsWith("..")) return null; // outside the repo (scratch files etc.)
+  if (!file || !["Edit", "Write", "NotebookEdit"].includes(tool)) return null;
+  const abs = resolve(event.cwd ?? root, file);
 
+  if (!isInside(abs, root)) {
+    // outside this worktree: fine for scratch space, never for another checkout of the same repo
+    const lanesDir = dirname(root);
+    if (basename(lanesDir).endsWith("-lanes") && isInside(abs, lanesDir)) {
+      return `Blocked: ${norm(abs)} is in another lane's worktree. Each lane edits only its own.`;
+    }
+    const scratch = [tmpdir(), ...(config.scratchDirs ?? [])];
+    if (scratch.some((d) => isInside(abs, resolve(root, d)))) return null;
+    return `Blocked: ${norm(abs)} is outside this lane's worktree. Edit only inside ${norm(root)} (or a temp dir).`;
+  }
+
+  const rel = norm(relative(root, abs));
   if (matchesAny(rel, config.architectOnly)) {
     return isArchitect ? null : `Blocked: only the Architect edits ${rel}. Send the change to the Architect.`;
   }
@@ -69,20 +139,27 @@ export function check(event, config, lane, root) {
   return null;
 }
 
+export { matchesAny };
+
 if (process.argv[1]?.endsWith("lane-guard.mjs")) {
   let raw = "";
   process.stdin.on("data", (d) => (raw += d));
   process.stdin.on("end", () => {
-    const root = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
-    const laneFile = join(root, ".claude", "lane.json");
-    if (!existsSync(laneFile)) process.exit(0); // not a lane worktree: no rules
-    const { lane } = JSON.parse(readFileSync(laneFile, "utf8"));
-    const config = JSON.parse(readFileSync(join(root, ".claude", "lanes.json"), "utf8"));
-    const reason = check(JSON.parse(raw), config, lane, root);
-    if (reason) {
-      process.stderr.write(`${reason}\n`);
+    try {
+      const root = process.env.CLAUDE_PROJECT_DIR ?? process.cwd();
+      const laneFile = join(root, ".claude", "lane.json");
+      if (!existsSync(laneFile)) process.exit(0); // not a lane worktree: no rules
+      const { lane } = JSON.parse(readFileSync(laneFile, "utf8"));
+      const config = JSON.parse(readFileSync(join(root, ".claude", "lanes.json"), "utf8"));
+      const reason = check(JSON.parse(raw), config, lane, root);
+      if (reason) {
+        process.stderr.write(`${reason}\n`);
+        process.exit(2);
+      }
+      process.exit(0);
+    } catch (err) {
+      process.stderr.write(`lane-guard could not evaluate this call (${err.message}); blocking to be safe.\n`);
       process.exit(2);
     }
-    process.exit(0);
   });
 }
